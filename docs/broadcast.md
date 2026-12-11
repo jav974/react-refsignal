@@ -589,6 +589,30 @@ Its wire is JSON — no structured clone, so `Blob`/`Map`/`Set`/`Date` do not su
 
 Usually the right behavior — validation policy should apply equally to all inputs. But worth knowing when diagnosing "why aren't tabs in sync?"
 
+**Store-level snapshots re-fire every object-valued signal.** A store-level broadcast sends the current value of **every** signal in the store, and the receiving tab calls `.update()` on each one. Values arrive deserialized, so an object is always a new reference. Every object-valued signal fires again in the receiving tab, even if it did not change on the sender. Primitives are not affected, because `update()` compares with `!==`.
+
+For state, that costs one redundant notification. For a signal used as an **event** (it holds the last payload, and consumers react with `skipMount: true`), it replays the event in every receiving tab whenever any other signal in the store changes. Pair the payload with a primitive counter, and have consumers depend on the counter:
+
+```ts
+const link = {
+  event: createRefSignal<Envelope | undefined>(undefined),
+  seq: createRefSignal(0),
+};
+
+// Sender
+batch(() => {
+  link.event.update(envelope);
+  link.seq.update(link.seq.current + 1);
+});
+
+// Every tab: depend on `seq`, read `event`
+useRefSignalEffect(() => handle(link.event.current!), [link.seq], {
+  skipMount: true,
+});
+```
+
+Leadership changes in `one-to-many` mode do the same thing, even when only one signal is broadcast. The new broadcaster applies the yielding tab's snapshot (`state-handoff`) and re-broadcasts it, so an object-valued event signal fires once more in every tab. The primitive counter covers this case too, because its value is the same on every tab.
+
 ## Threat model
 
 Broadcast's trust boundary is the browser origin. `BroadcastChannel` and the opt-in `localStorageTransport` are both same-origin-only, and the library does not authenticate or sign messages — any same-origin script can emit a message and have it applied. A custom transport sets its own boundary: whatever contexts it bridges (a worker, an iframe, a server relay) can emit messages that will be applied.
