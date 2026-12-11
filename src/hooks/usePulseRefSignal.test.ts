@@ -2,9 +2,23 @@
  * @jest-environment jsdom
  */
 
-import { act } from 'react';
+import { act, StrictMode, useState } from 'react';
 import { renderHook } from '../test-utils/renderHook';
+import { watch, type ReadonlyRefSignal } from '../refsignal';
 import { usePulseRefSignal } from './usePulseRefSignal';
+
+/**
+ * An object handed a signal that it watches for its whole life: the case this
+ * guards, e.g. a framework-free client into which a Provider injects its
+ * signals. Its subscription is made outside any effect, so nothing re-creates
+ * it when StrictMode remounts.
+ */
+class Watcher {
+  readonly stop: () => void;
+  constructor(signal: ReadonlyRefSignal<unknown>, onFire: () => void) {
+    this.stop = watch(signal, onFire);
+  }
+}
 
 describe('usePulseRefSignal', () => {
   beforeEach(() => {
@@ -45,7 +59,7 @@ describe('usePulseRefSignal', () => {
     expect(result.current.tick).toBe(1);
   });
 
-  it('disposes the signal on unmount — timer stops firing', () => {
+  it('disposes the signal on unmount — timer stops firing', async () => {
     const { result, unmount } = renderHook(() => usePulseRefSignal(100));
     const listener = jest.fn();
     act(() => {
@@ -57,11 +71,31 @@ describe('usePulseRefSignal', () => {
     expect(listener).toHaveBeenCalledTimes(1);
 
     unmount();
+    // Disposal runs on the microtask after unmount (StrictMode tolerance):
+    // a real timer can never fire before it, fake timers driven synchronously can.
+    await Promise.resolve();
     act(() => {
       jest.advanceTimersByTime(1000);
     });
     // No further fires after unmount.
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('an object watching the pulse keeps receiving ticks across the StrictMode cycle', async () => {
+    const listener = jest.fn();
+    renderHook(
+      () => {
+        const pulse = usePulseRefSignal(100);
+        useState(() => new Watcher(pulse, listener));
+        return pulse;
+      },
+      { wrapper: StrictMode },
+    );
+    await Promise.resolve(); // let any deferred dispose run
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(listener).toHaveBeenCalled();
   });
 
   it('exposes updatePulse — rate can be changed dynamically post-mount', () => {

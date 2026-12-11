@@ -1,5 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { createPulseRefSignal, PulseRate, PulseRefSignal } from '../pulse';
+import { useDisposeOnUnmount } from './useDisposeOnUnmount';
 
 /**
  * React hook companion to {@link createPulseRefSignal}.
@@ -35,13 +36,9 @@ export function usePulseRefSignal(
   // eslint-disable-next-line react-hooks/exhaustive-deps -- pulse rate is captured at mount, like other useRefSignal options
   const signal = useMemo(() => createPulseRefSignal(rate, debugName), []);
 
-  useEffect(
-    () => () => {
-      signal.dispose();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- signal is stable for the component lifetime
-    [],
-  );
+  // Deferred so StrictMode's simulated unmount doesn't wipe subscribers the
+  // remount still relies on.
+  useDisposeOnUnmount(signal);
 
   return signal;
 }
