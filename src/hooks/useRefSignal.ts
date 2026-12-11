@@ -6,6 +6,7 @@ import {
   RefSignal,
   SignalOptions,
 } from '../refsignal';
+import { useDisposeOnUnmount } from './useDisposeOnUnmount';
 
 /**
  * React hook for creating a mutable signal-like ref with subscription support.
@@ -98,14 +99,9 @@ export function useRefSignal<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- persist is a mount-time option; signal is stable for the component lifetime
   }, []);
 
-  // Dispose on unmount
-  useEffect(
-    () => () => {
-      signal.dispose();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  // Dispose on unmount — deferred so StrictMode's simulated unmount doesn't
+  // wipe subscribers the remount still relies on.
+  useDisposeOnUnmount(signal);
 
   return signal;
 }

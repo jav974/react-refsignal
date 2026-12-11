@@ -195,6 +195,8 @@ position.update({ x: 10, y: 0 }); // different values — fires
 
 Creates a signal inside a React component. The signal is created once on mount and is stable across re-renders. The initial value is used only at creation — subsequent re-renders do not update it.
 
+The signal is disposed when the component unmounts, one microtask after the cleanup. That delay is what makes it StrictMode-tolerant: StrictMode's simulated unmount and remount happen in the same synchronous pass, so the remount cancels the dispose, and subscriptions made outside effects (a `watch()` in a `useState` initializer, or in an object that receives the signal) survive. `usePulseRefSignal` follows the same rule.
+
 ```tsx
 const count = useRefSignal(0);
 const count = useRefSignal(0, 'userCount'); // with debug name
