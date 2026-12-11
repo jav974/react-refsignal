@@ -318,6 +318,27 @@ TimingOptions
 | `trackSignals` | `() => ReadonlyArray<RefSignal<unknown>>` | Resolves additional signals to subscribe to dynamically. Re-evaluated only on fires of static `deps` signals (not on fires of the returned set itself). The diff runs with ref-equal and content-equal shortcuts, so returning a memoized array or the same content each call costs nothing. Use for nested-signal traversal where an inner signal's identity comes from another signal's current value. Prefer [`useRefSignalFollow`](#userefsignalfollowt-getter-deps-options) for the common single-signal case. |
 | `throttle` / `debounce` / `maxWait` / `delayed` / `frame` | — | See [`TimingOptions`](#timingoptions). |
 
+> **`trackSignals` timing guarantees** — two properties you can rely on without reading the implementation:
+>
+> 1. **Tracked from the very first render.** The resolver runs once at subscription setup (not only on the first static-dep fire), so the initially-resolved signals are subscribed from mount.
+> 2. **The swap happens *before* you're notified.** On a static-dep fire, the reconcile pass runs synchronously ahead of the callback/re-render. By the time your component re-renders (or your `watchSignals` callback runs), the subscription set already points at the newly-resolved signals — nothing they fire in between can slip through unobserved.
+>
+> **Pitfall — resolve *inside* the closure, don't capture.** Guarantee 2 only holds if the resolver reads the driving signal's `.current` at call time. If you capture pre-resolved signals from the enclosing render, the reconcile pass (which runs *before* React re-renders) re-invokes the *previous* render's closure — still pointing at the old signals — and the swap never happens:
+>
+> ```tsx
+> // ❌ Captured resolution — reconcile re-subscribes to the OLD entry
+> const entry = registry.current.get(keyFor(scope.current));
+> useRefSignalRender([scope], { trackSignals: () => [entry.signal] });
+>
+> // ✅ Live resolution — reconcile follows the scope in the same pass
+> useRefSignalRender([scope], {
+>   trackSignals: () => {
+>     const entry = registry.current.get(keyFor(scope.current));
+>     return entry ? [entry.signal] : [];
+>   },
+> });
+> ```
+
 ---
 
 ### `EffectOptions`

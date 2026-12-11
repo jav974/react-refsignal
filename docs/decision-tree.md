@@ -177,6 +177,8 @@ flowchart TD
     B & C --> D["Diff-subscribed on every static-dep fire.\nRef-equal + content-equal shortcuts skip the diff when the returned array is stable."]
 ```
 
+> **Timing guarantees & the capture pitfall** — the resolver runs at subscription setup (tracked from mount) and, on a static-dep fire, the reconcile pass runs *before* the callback/re-render, so the subscription already follows the new identity when you're notified. That second guarantee only holds if the closure resolves the target **at call time** (read the driving signal's `.current` inside `trackSignals`); capturing pre-resolved signals from the enclosing render leaves the reconcile pass re-subscribing to the old ones. Full example in [api.md § WatchOptions](api.md#watchoptions).
+
 ---
 
 ## 8. Context / Shared State
