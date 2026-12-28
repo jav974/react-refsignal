@@ -1,8 +1,10 @@
 import {
   batch,
+  cancelAfterCommit,
   getDevToolsAdapter,
   isRefSignal,
   RefSignal,
+  runAfterCommit,
   setSignalPersistAdapter,
   SignalPersistInput,
   watch,
@@ -289,7 +291,9 @@ export function setupPersist<TStore extends object>(
 
   const wrapper = applyTimingOptions(save, options as TimingOptions);
   const cleanups = signalKeys.map((k) =>
-    watch(store[k] as RefSignal, wrapper.call),
+    watch(store[k] as RefSignal, () => {
+      if (!suppressed) runAfterCommit(wrapper.call);
+    }),
   );
 
   const doClear = async (): Promise<void> => {
@@ -305,6 +309,7 @@ export function setupPersist<TStore extends object>(
     // The storage remove runs last so no write can race after it.
     suppressed = true;
     try {
+      cancelAfterCommit(wrapper.call);
       wrapper.cancel();
       for (const k of signalKeys) {
         (store[k] as RefSignal).reset();
@@ -321,6 +326,7 @@ export function setupPersist<TStore extends object>(
       if (onUnmount) {
         onUnmount(buildSnapshot() as StoreSnapshot<TStore>, doFlush);
       }
+      cancelAfterCommit(wrapper.call);
       wrapper.cancel();
       cleanups.forEach((stop) => {
         stop();

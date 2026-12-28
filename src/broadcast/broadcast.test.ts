@@ -4,6 +4,7 @@
 import { act } from 'react';
 import { renderHook } from '../test-utils/renderHook';
 import {
+  batch,
   CANCEL,
   createRefSignal,
   setDevToolsAdapter,
@@ -2315,5 +2316,30 @@ describe('gracePeriod — trailing emit', () => {
     expect(received).toHaveLength(0);
 
     spy.close();
+  });
+});
+
+describe('setupBroadcast — batch coalescing', () => {
+  it('posts one complete snapshot per batch', () => {
+    const post = jest.fn();
+    const store = { a: createRefSignal(0), b: createRefSignal(0) };
+    const cleanup = setupBroadcast(store, {
+      channel: 'coalesce',
+      transport: { post, listen: () => () => {} },
+    });
+
+    batch(() => {
+      store.a.update(1);
+      store.b.update(2);
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'update', payload: { a: 1, b: 2 } }),
+    );
+
+    store.a.update(3);
+    store.b.update(4);
+    expect(post).toHaveBeenCalledTimes(3);
+    cleanup();
   });
 });

@@ -1,7 +1,9 @@
 import {
+  cancelAfterCommit,
   getDevToolsAdapter,
   isRefSignal,
   RefSignal,
+  runAfterCommit,
   setSignalBroadcastAdapter,
   SignalBroadcastInput,
 } from '../refsignal';
@@ -184,7 +186,7 @@ export function setupBroadcast<TStore extends object>(
   // fresh clone, so the `current !== value` dedupe never terminates it).
   let applyingSnapshot = false;
   const sendOnLocalUpdate = () => {
-    if (!applyingSnapshot) wrapper.call();
+    if (!applyingSnapshot) runAfterCommit(wrapper.call);
   };
 
   const signals = Object.values(store).filter(isRefSignal);
@@ -394,6 +396,7 @@ export function setupBroadcast<TStore extends object>(
   // ── Cleanup ─────────────────────────────────────────────────────────────────
 
   return () => {
+    cancelAfterCommit(wrapper.call);
     wrapper.cancel();
     signals.forEach((s) => {
       s.unsubscribe(sendOnLocalUpdate);

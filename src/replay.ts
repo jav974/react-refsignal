@@ -44,25 +44,31 @@ export function attachReplay<T>(
     );
   }
 
-  const queue: { t: number; value: T }[] = [];
+  let queue: { t: number; value: T }[] = [];
+  let headIndex = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   // Emit every due entry, then keep a timer armed for the next one.
   const drain = () => {
     timer = null;
     const now = performance.now();
-    let head = queue[0];
+    let head = queue[headIndex];
     while (head !== undefined && head.t <= now) {
-      queue.shift();
+      headIndex++;
+      // Amortised O(1) compaction; also releases drained values.
+      if (headIndex * 2 >= queue.length) {
+        queue = queue.slice(headIndex);
+        headIndex = 0;
+      }
       target.update(head.value);
-      head = queue[0];
+      head = queue[headIndex];
     }
     scheduleNext();
   };
 
   // One timer at a time, armed only while the queue is non-empty.
   const scheduleNext = () => {
-    const head = queue[0];
+    const head = queue[headIndex];
     if (timer === null && head !== undefined) {
       timer = setTimeout(drain, head.t - performance.now());
     }
@@ -84,7 +90,8 @@ export function attachReplay<T>(
       clearTimeout(timer);
       timer = null;
     }
-    queue.length = 0;
+    queue = [];
+    headIndex = 0;
   };
 }
 
