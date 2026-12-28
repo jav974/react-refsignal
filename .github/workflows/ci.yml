@@ -39,6 +39,9 @@ jobs:
       - name: Run tests with coverage
         run: npm run coverage
 
+      - name: Build and check the package
+        run: npm run build && npm run check:dist
+
       - name: Upload coverage to Codecov
         if: matrix.react-version == 'latest'
         uses: codecov/codecov-action@v5
