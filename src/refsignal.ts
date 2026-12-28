@@ -158,9 +158,49 @@ export type SignalOptions<T> = {
 };
 // Using object instead of RefSignal to avoid variance issues with generic T
 export const listenersMap = new WeakMap<object, Set<Listener>>();
-const batchStack: RefSignal[][] = [];
+const batchStack: Set<RefSignal>[] = [];
 let batchedSignals: Set<RefSignal> | null = null;
 let updateCounter = 0;
+
+// Work deferred to the end of the batch commit in progress. Store-level
+// subscribers (persist, broadcast) snapshot every signal, so one run after the
+// commit replaces one identical run per batched signal.
+let commitDepth = 0;
+const afterCommit = new Set<() => void>();
+
+/**
+ * @internal Runs `fn` right away, or once at the end of the batch commit in
+ * progress (still synchronous). Calls with the same `fn` are merged.
+ */
+export function runAfterCommit(fn: () => void): void {
+  if (commitDepth > 0) afterCommit.add(fn);
+  else fn();
+}
+
+/** @internal Drops a call queued by `runAfterCommit`. */
+export function cancelAfterCommit(fn: () => void): void {
+  afterCommit.delete(fn);
+}
+
+/** Runs a batch's notifications, then the work queued by `runAfterCommit`. */
+function commit(notifyAll: () => void): void {
+  commitDepth++;
+  try {
+    notifyAll();
+  } finally {
+    if (--commitDepth === 0 && afterCommit.size > 0) {
+      const pending = [...afterCommit];
+      afterCommit.clear();
+      for (const fn of pending) {
+        try {
+          fn();
+        } catch (error) {
+          console.error('[RefSignal] Listener error:', error);
+        }
+      }
+    }
+  }
+}
 
 export interface RefSignal<T = unknown> {
   current: T;
@@ -224,7 +264,7 @@ function unsubscribe<T>(
 
 function notify<T>(signal: RefSignal<T>): void {
   const inBatch =
-    batchStack[batchStack.length - 1]?.some((s) => s === signal) ||
+    batchStack[batchStack.length - 1]?.has(signal as RefSignal) ||
     (batchedSignals && batchedSignals.has(signal as RefSignal));
 
   if (!inBatch) {
@@ -530,7 +570,7 @@ export function batch(
 ): void {
   if (deps !== undefined) {
     // Explicit deps mode - original behavior
-    batchStack.push(deps);
+    batchStack.push(new Set(deps));
 
     try {
       callback();
@@ -539,9 +579,11 @@ export function batch(
 
       const lastUpdated = ++updateCounter;
 
-      deps.forEach((dep) => {
-        dep.lastUpdated = lastUpdated;
-        dep.notify();
+      commit(() => {
+        deps.forEach((dep) => {
+          dep.lastUpdated = lastUpdated;
+          dep.notify();
+        });
       });
     }
   } else {
@@ -558,14 +600,16 @@ export function batch(
       if (tracked.size > 0) {
         const lastUpdated = ++updateCounter;
 
-        tracked.forEach((dep) => {
-          dep.lastUpdated = lastUpdated;
-          // Call the internal `notify` (not `dep.notify()` arrow): each dep
-          // already fired `trackUpdate` during its `.update()` call inside the
-          // batch, so we don't want the arrow's `trackNotify` side-effect to
-          // double-track. Listeners still fire; devtools sees one event per
-          // batched signal.
-          notify(dep);
+        commit(() => {
+          tracked.forEach((dep) => {
+            dep.lastUpdated = lastUpdated;
+            // Call the internal `notify` (not `dep.notify()` arrow): each dep
+            // already fired `trackUpdate` during its `.update()` call inside the
+            // batch, so we don't want the arrow's `trackNotify` side-effect to
+            // double-track. Listeners still fire; devtools sees one event per
+            // batched signal.
+            notify(dep);
+          });
         });
       }
     }

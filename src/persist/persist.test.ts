@@ -10,7 +10,7 @@ if (typeof globalThis.structuredClone === 'undefined') {
 }
 import { act } from 'react';
 import { renderHook } from '../test-utils/renderHook';
-import { createRefSignal } from '../refsignal';
+import { batch, createRefSignal, watch } from '../refsignal';
 import {
   persist,
   usePersist,
@@ -1941,5 +1941,115 @@ describe("storage: 'indexeddb' shorthand", () => {
     });
     await flushIDB();
     expect(store.score.current).toBe(7);
+  });
+});
+
+describe('setupPersist — batch coalescing', () => {
+  const setup = async (stored?: Record<string, number>) => {
+    const storage = mockStorage();
+    if (stored) storage.store.k = JSON.stringify({ v: 1, data: stored });
+    const set = jest.spyOn(storage, 'set');
+    const store = {
+      a: createRefSignal(0),
+      b: createRefSignal(0),
+      c: createRefSignal(0),
+    };
+    const handle = setupPersist(store, { key: 'k', storage });
+    await flush();
+    return { storage, set, store, handle };
+  };
+  const saved = (storage: { store: Record<string, string> }) =>
+    (JSON.parse(storage.store.k!) as { data: unknown }).data;
+
+  it('writes once per batch, synchronously, with the final state', async () => {
+    const { storage, set, store } = await setup();
+    batch(() => {
+      store.a.update(1);
+      store.b.update(2);
+      store.c.update(3);
+    });
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(saved(storage)).toEqual({ a: 1, b: 2, c: 3 });
+  });
+
+  it('writes once per explicit-deps batch', async () => {
+    const { storage, set, store } = await setup();
+    batch(() => {
+      store.a.current = 1;
+      store.b.current = 2;
+    }, [store.a, store.b]);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(saved(storage)).toEqual({ a: 1, b: 2, c: 0 });
+  });
+
+  it('includes writes made by listeners during the commit', async () => {
+    const { storage, set, store } = await setup();
+    // Runs after persist's own listener, on a signal outside the batch.
+    watch(store.b, (v) => {
+      store.c.update(v * 10);
+    });
+    batch(() => {
+      store.a.update(1);
+      store.b.update(2);
+    });
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(saved(storage)).toEqual({ a: 1, b: 2, c: 20 });
+  });
+
+  it('still writes once per update outside a batch', async () => {
+    const { set, store } = await setup();
+    store.a.update(1);
+    store.b.update(2);
+    expect(set).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes at most once on hydration', async () => {
+    const { set, store } = await setup({ a: 1, b: 2, c: 3 });
+    expect(store.c.current).toBe(3);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the queued write when cleaned up during the commit', async () => {
+    const { set, store, handle } = await setup();
+    watch(store.a, () => {
+      handle.cleanup();
+    });
+    batch(() => {
+      store.a.update(1);
+      store.b.update(2);
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('leaves storage empty when clear() runs during the commit', async () => {
+    const { storage, store, handle } = await setup();
+    watch(store.a, (v) => {
+      if (v === 1) void handle.clear();
+    });
+    batch(() => {
+      store.a.update(1);
+    });
+    await flush();
+    expect(storage.store.k).toBeUndefined();
+  });
+
+  it('a throwing serializer does not block other work after the commit', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { set, store } = await setup();
+    setupPersist(store, {
+      key: 'bad',
+      storage: mockStorage(),
+      serialize: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(() => {
+      batch(() => {
+        store.a.update(1);
+      });
+    }).not.toThrow();
+    expect(error).toHaveBeenCalled();
+    expect(set).toHaveBeenCalledTimes(1);
+    error.mockRestore();
   });
 });

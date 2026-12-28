@@ -221,19 +221,24 @@ export function useRefSignalStore<TStore extends object>(
   } as EffectOptions);
 
   // ── Setters map for unwrap ─────────────────────────────────────────────────
+  // Built only for `unwrap: true` — one closure per signal is a real mount cost
+  // when many components consume a large store.
+  const unwrap = Boolean(options?.unwrap);
   const settersMap = useMemo(
     () =>
-      Object.fromEntries(
-        Object.entries(store)
-          .filter(([, v]) => isRefSignal(v))
-          .map(([k, v]) => [
-            `set${capitalize(k)}`,
-            (value: unknown) => {
-              (v as RefSignal).update(value);
-            },
-          ]),
-      ),
-    [store],
+      unwrap
+        ? Object.fromEntries(
+            Object.entries(store)
+              .filter(([, v]) => isRefSignal(v))
+              .map(([k, v]) => [
+                `set${capitalize(k)}`,
+                (value: unknown) => {
+                  (v as RefSignal).update(value);
+                },
+              ]),
+          )
+        : {},
+    [store, unwrap],
   );
 
   const unwrappedProxy = useMemo(

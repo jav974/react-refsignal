@@ -114,7 +114,7 @@ export type WatchOptions = TimingOptions & {
  * Leading + trailing throttle.
  * - Calls fn immediately on the first invocation within a window.
  * - Schedules a trailing call at the end of the window if further calls arrive.
- * - Subsequent calls within the window replace the trailing timer.
+ * - Subsequent calls within the window share that trailing timer.
  */
 export function createThrottle(fn: () => void, ms: number): TimingWrapper {
   let lastCall = 0;
@@ -131,8 +131,8 @@ export function createThrottle(fn: () => void, ms: number): TimingWrapper {
         timer = null;
       }
       fn();
-    } else {
-      if (timer !== null) clearTimeout(timer);
+    } else if (timer === null) {
+      // An armed timer already targets the end of this window — keep it.
       timer = setTimeout(() => {
         lastCall = Date.now();
         timer = null;
@@ -220,11 +220,31 @@ export function applyTimingOptions(
   if (frame || rAF) return createRAF(fn);
   if (throttle !== undefined) return createThrottle(fn, throttle);
   if (debounce !== undefined) return createDebounce(fn, debounce, maxWait);
-  // `delayed: N` — run exactly N ms after the first call of a burst.
-  // Sugar for debounce with an equal maxWait: the debounce timer keeps
-  // resetting during the burst, but maxWait guarantees the flush at +N.
-  if (delayed !== undefined) return createDebounce(fn, delayed, delayed);
+  if (delayed !== undefined) return createDelayed(fn, delayed);
   return { call: fn, cancel: () => {} };
+}
+
+/**
+ * Runs fn `ms` ms after the first call of a burst. Same behavior as
+ * `createDebounce(fn, ms, ms)`, without re-arming a timer on every call.
+ */
+export function createDelayed(fn: () => void, ms: number): TimingWrapper {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    call: () => {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        fn();
+      }, ms);
+    },
+    cancel: () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
 }
 
 /**

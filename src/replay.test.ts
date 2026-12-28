@@ -231,4 +231,23 @@ describe('createReplayRefSignal', () => {
     replayed.dispose();
     source.dispose();
   });
+
+  it('keeps order across partial drains and new arrivals', () => {
+    const source = createRefSignal(0);
+    const replayed = createReplayRefSignal(source, 100);
+    const seen: number[] = [];
+    replayed.subscribe((v) => seen.push(v));
+
+    for (let i = 1; i <= 50; i++) {
+      source.update(i);
+      jest.advanceTimersByTime(7);
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.length).toBeLessThan(50);
+    jest.advanceTimersByTime(100);
+    expect(seen).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+
+    replayed.dispose();
+    source.dispose();
+  });
 });

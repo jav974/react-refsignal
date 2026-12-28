@@ -353,3 +353,34 @@ describe('applyTimingOptions', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 });
+
+describe('timer reuse', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['throttle', { throttle: 100 }, 2],
+    ['delayed', { delayed: 100 }, 1],
+  ] as const)(
+    '%s arms a single timer per burst and keeps its deadline',
+    (_name, options, runs) => {
+      const fn = jest.fn();
+      const wrapper = applyTimingOptions(fn, options);
+      const arm = jest.spyOn(globalThis, 'setTimeout');
+
+      for (let i = 0; i < 9; i++) {
+        wrapper.call();
+        jest.advanceTimersByTime(10);
+      }
+      expect(arm).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(9);
+      expect(fn).toHaveBeenCalledTimes(runs - 1);
+      jest.advanceTimersByTime(1);
+      expect(fn).toHaveBeenCalledTimes(runs);
+    },
+  );
+});
