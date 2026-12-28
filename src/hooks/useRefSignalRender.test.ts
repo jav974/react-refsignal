@@ -453,3 +453,32 @@ describe('useRefSignalRender — trackSignals option', () => {
     expect(renders()).toBe(1);
   });
 });
+
+describe('useRefSignalRender — list signal with trackSignals', () => {
+  it('re-renders when a list swap leaves the sum of lastUpdated unchanged', () => {
+    const item = createRefSignal(0);
+    const list = createRefSignal<RefSignal<number>[]>([]);
+    const unrelated = createRefSignal(0);
+    item.update(1);
+    list.update([item]);
+
+    const { result, unmount } = renderHook(() => {
+      useRefSignalRender([list], { trackSignals: () => list.current });
+      return list.current.length;
+    });
+    expect(result.current).toBe(1);
+
+    // Emptying the list removes item.lastUpdated from the sum. Let the clock
+    // advance elsewhere until the list's own next stamp makes up for it exactly.
+    const sum = list.lastUpdated + item.lastUpdated;
+    while (unrelated.lastUpdated < sum - 1) {
+      unrelated.update(unrelated.current + 1);
+    }
+    act(() => {
+      list.update([]);
+    });
+    expect(list.lastUpdated).toBe(sum);
+    expect(result.current).toBe(0);
+    unmount();
+  });
+});
