@@ -405,9 +405,9 @@ describe('watchSignals', () => {
       trackSignals: () => [signal],
     });
 
-    // One update fires both listeners (static + dynamic); onFire called twice
+    // One update fires both listeners (static + dynamic); onFire is coalesced
     signal.update(1);
-    expect(onFire).toHaveBeenCalledTimes(2);
+    expect(onFire).toHaveBeenCalledTimes(1);
 
     // Dispose must unsubscribe both listeners — no leaks
     sub.dispose();

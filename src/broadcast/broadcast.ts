@@ -1,9 +1,7 @@
 import {
-  cancelAfterCommit,
   getDevToolsAdapter,
   isRefSignal,
   RefSignal,
-  runAfterCommit,
   setSignalBroadcastAdapter,
   SignalBroadcastInput,
 } from '../refsignal';
@@ -11,6 +9,7 @@ import { StoreSnapshot } from '../store/useRefSignalStore';
 import { applyTimingOptions } from '../timing';
 import type { BroadcastOptions, BroadcastSignalOptions } from './types';
 import { nativeTransport, Transport } from './transport';
+import { cancelJob, createJob, schedule, STORE } from '../scheduler';
 import { isProd } from '../env';
 import { takeSnapshot, applySnapshot } from './snapshot';
 
@@ -177,6 +176,7 @@ export function setupBroadcast<TStore extends object>(
   };
 
   const wrapper = applyTimingOptions(sendSnapshot, options);
+  const job = createJob(wrapper.call, STORE);
 
   // Applying a received snapshot fires these same subscriptions. Guard at the
   // subscription level — not inside sendSnapshot — so an applied update never
@@ -186,7 +186,7 @@ export function setupBroadcast<TStore extends object>(
   // fresh clone, so the `current !== value` dedupe never terminates it).
   let applyingSnapshot = false;
   const sendOnLocalUpdate = () => {
-    if (!applyingSnapshot) runAfterCommit(wrapper.call);
+    if (!applyingSnapshot) schedule(job);
   };
 
   const signals = Object.values(store).filter(isRefSignal);
@@ -396,7 +396,7 @@ export function setupBroadcast<TStore extends object>(
   // ── Cleanup ─────────────────────────────────────────────────────────────────
 
   return () => {
-    cancelAfterCommit(wrapper.call);
+    cancelJob(job);
     wrapper.cancel();
     signals.forEach((s) => {
       s.unsubscribe(sendOnLocalUpdate);
