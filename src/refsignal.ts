@@ -1,3 +1,4 @@
+import { isPropagating, propagate } from './scheduler';
 import { applyTimingOptions } from './timing';
 import type { TimingOptions, WatchOptions } from './timing';
 
@@ -162,46 +163,6 @@ const batchStack: Set<RefSignal>[] = [];
 let batchedSignals: Set<RefSignal> | null = null;
 let updateCounter = 0;
 
-// Work deferred to the end of the batch commit in progress. Store-level
-// subscribers (persist, broadcast) snapshot every signal, so one run after the
-// commit replaces one identical run per batched signal.
-let commitDepth = 0;
-const afterCommit = new Set<() => void>();
-
-/**
- * @internal Runs `fn` right away, or once at the end of the batch commit in
- * progress (still synchronous). Calls with the same `fn` are merged.
- */
-export function runAfterCommit(fn: () => void): void {
-  if (commitDepth > 0) afterCommit.add(fn);
-  else fn();
-}
-
-/** @internal Drops a call queued by `runAfterCommit`. */
-export function cancelAfterCommit(fn: () => void): void {
-  afterCommit.delete(fn);
-}
-
-/** Runs a batch's notifications, then the work queued by `runAfterCommit`. */
-function commit(notifyAll: () => void): void {
-  commitDepth++;
-  try {
-    notifyAll();
-  } finally {
-    if (--commitDepth === 0 && afterCommit.size > 0) {
-      const pending = [...afterCommit];
-      afterCommit.clear();
-      for (const fn of pending) {
-        try {
-          fn();
-        } catch (error) {
-          console.error('[RefSignal] Listener error:', error);
-        }
-      }
-    }
-  }
-}
-
 export interface RefSignal<T = unknown> {
   current: T;
   lastUpdated: number;
@@ -262,22 +223,31 @@ function unsubscribe<T>(
   }
 }
 
+function fireListeners<T>(signal: RefSignal<T>): void {
+  listenersMap.get(signal)?.forEach((listener) => {
+    try {
+      listener(signal.current);
+    } catch (error) {
+      const name = devtoolsAdapter?.getSignalName(signal) ?? null;
+      console.error(
+        `[RefSignal] Listener error${name ? ` in ${name}` : ''}:`,
+        error,
+      );
+    }
+  });
+}
+
 function notify<T>(signal: RefSignal<T>): void {
   const inBatch =
     batchStack[batchStack.length - 1]?.has(signal as RefSignal) ||
     (batchedSignals && batchedSignals.has(signal as RefSignal));
 
-  if (!inBatch) {
-    listenersMap.get(signal)?.forEach((listener) => {
-      try {
-        listener(signal.current);
-      } catch (error) {
-        const name = devtoolsAdapter?.getSignalName(signal) ?? null;
-        console.error(
-          `[RefSignal] Listener error${name ? ` in ${name}` : ''}:`,
-          error,
-        );
-      }
+  if (inBatch || !listenersMap.has(signal)) return;
+  if (isPropagating()) {
+    fireListeners(signal);
+  } else {
+    propagate(() => {
+      fireListeners(signal);
     });
   }
 }
@@ -579,7 +549,7 @@ export function batch(
 
       const lastUpdated = ++updateCounter;
 
-      commit(() => {
+      propagate(() => {
         deps.forEach((dep) => {
           dep.lastUpdated = lastUpdated;
           dep.notify();
@@ -600,7 +570,7 @@ export function batch(
       if (tracked.size > 0) {
         const lastUpdated = ++updateCounter;
 
-        commit(() => {
+        propagate(() => {
           tracked.forEach((dep) => {
             dep.lastUpdated = lastUpdated;
             // Call the internal `notify` (not `dep.notify()` arrow): each dep

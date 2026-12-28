@@ -1,7 +1,7 @@
 import { DependencyList, useEffect, useMemo, useRef } from 'react';
 import { ReadonlyRefSignal } from '../refsignal';
 import { useRefSignal } from './useRefSignal';
-import { watchSignals } from '../watchSignals';
+import { watchSignalsEagerly } from '../watchSignals';
 import { useWatchArgs } from './useWatchArgs';
 import type { WatchOptions } from '../timing';
 
@@ -87,7 +87,7 @@ export function useRefSignalMemo<T>(
 
   // Subscribe to signal deps (static) and optional dynamic set via trackSignals.
   useEffect(() => {
-    const sub = watchSignals(
+    const sub = watchSignalsEagerly(
       deps,
       () => {
         if (filterRef.current && !filterRef.current()) return;

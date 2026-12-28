@@ -20,6 +20,7 @@ import {
   type ReadonlyRefSignal,
   type RefSignal,
 } from './refsignal';
+import { cancelJob, createJob, EFFECT, schedule } from './scheduler';
 import {
   applyTimingOptions,
   type TimingOptions,
@@ -77,6 +78,15 @@ export interface WatchHandle {
  * 3. Full delta — build `nextSet`, unsubscribe any signal in `tracked` not
  *    in `nextSet`, subscribe any in `nextSet` not in `tracked`.
  *
+ * # Coalescing
+ *
+ * `onFire` runs once per change, after the change has fully propagated: once
+ * for a `batch()` that updates several deps, and once when a single update
+ * reaches several deps through derived signals. It is still synchronous —
+ * `onFire` has run when the outermost `.update()` or `batch()` returns.
+ * To receive every value of a signal, including several updates made by a
+ * listener, use `watch()`.
+ *
  * # Filter
  *
  * `options.filter` gates `onFire` only. Reconcile always runs on static
@@ -108,6 +118,30 @@ export function watchSignals(
   deps: ReadonlyArray<unknown>,
   onFire: () => void,
   options?: WatchOptions,
+): WatchHandle {
+  return subscribeSignals(deps, onFire, options, true);
+}
+
+/**
+ * @internal
+ *
+ * `watchSignals` for derived signals: `onFire` runs on every dep fire instead of
+ * waiting for the propagation to settle, so the derived value is never stale
+ * for a listener or effect that reads it.
+ */
+export function watchSignalsEagerly(
+  deps: ReadonlyArray<unknown>,
+  onFire: () => void,
+  options?: WatchOptions,
+): WatchHandle {
+  return subscribeSignals(deps, onFire, options, false);
+}
+
+function subscribeSignals(
+  deps: ReadonlyArray<unknown>,
+  onFire: () => void,
+  options: WatchOptions | undefined,
+  coalesce: boolean,
 ): WatchHandle {
   const trackSignals = options?.trackSignals;
   const filter = options?.filter;
@@ -187,13 +221,20 @@ export function watchSignals(
   // Cast is safe: applyTimingOptions only reads timing fields.
   const wrapper = applyTimingOptions(flush, (options ?? {}) as TimingOptions);
 
+  const job = createJob(wrapper.call, EFFECT);
+  const fire = coalesce
+    ? () => {
+        schedule(job);
+      }
+    : wrapper.call;
+
   const staticListener = () => {
     reconcileNeeded = true;
-    wrapper.call();
+    fire();
   };
 
   const dynamicListener = () => {
-    wrapper.call();
+    fire();
   };
 
   // Subscribe static RefSignals in deps.
@@ -208,6 +249,7 @@ export function watchSignals(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      cancelJob(job);
       wrapper.cancel();
       for (const dep of deps) {
         if (isRefSignal(dep)) dep.unsubscribe(staticListener);

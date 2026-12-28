@@ -399,6 +399,7 @@ batch(() => {
   health.update(80);
 });
 // Each signal's listeners called exactly once, after the batch
+// An effect or render that depends on several of them runs once
 // All three receive the same lastUpdated value
 ```
 

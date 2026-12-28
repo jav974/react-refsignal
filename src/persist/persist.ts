@@ -1,10 +1,8 @@
 import {
   batch,
-  cancelAfterCommit,
   getDevToolsAdapter,
   isRefSignal,
   RefSignal,
-  runAfterCommit,
   setSignalPersistAdapter,
   SignalPersistInput,
   watch,
@@ -17,6 +15,7 @@ import type {
 import type { StoreSnapshot } from '../store/useRefSignalStore';
 import { resolveStorage } from './storage';
 import { applyTimingOptions, type TimingOptions } from '../timing';
+import { cancelJob, createJob, schedule, STORE } from '../scheduler';
 import { isProd } from '../env';
 
 // ─── Stored envelope ──────────────────────────────────────────────────────────
@@ -290,9 +289,10 @@ export function setupPersist<TStore extends object>(
   };
 
   const wrapper = applyTimingOptions(save, options as TimingOptions);
+  const job = createJob(wrapper.call, STORE);
   const cleanups = signalKeys.map((k) =>
     watch(store[k] as RefSignal, () => {
-      if (!suppressed) runAfterCommit(wrapper.call);
+      if (!suppressed) schedule(job);
     }),
   );
 
@@ -309,7 +309,7 @@ export function setupPersist<TStore extends object>(
     // The storage remove runs last so no write can race after it.
     suppressed = true;
     try {
-      cancelAfterCommit(wrapper.call);
+      cancelJob(job);
       wrapper.cancel();
       for (const k of signalKeys) {
         (store[k] as RefSignal).reset();
@@ -326,7 +326,7 @@ export function setupPersist<TStore extends object>(
       if (onUnmount) {
         onUnmount(buildSnapshot() as StoreSnapshot<TStore>, doFlush);
       }
-      cancelAfterCommit(wrapper.call);
+      cancelJob(job);
       wrapper.cancel();
       cleanups.forEach((stop) => {
         stop();

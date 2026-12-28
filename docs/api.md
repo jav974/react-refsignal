@@ -636,7 +636,7 @@ When timing is active, `listener` receives the **latest captured value** at the 
 The non-React primitive for watching a set of signals — including dynamically-resolved ones. Returns a [`WatchHandle`](#watchhandle). The React hooks (`useRefSignalEffect`, `useRefSignalMemo`, `useRefSignalRender`) use this internally, so semantics are identical in and out of React.
 
 ```ts
-import { createRefSignal, watchSignals } from 'react-refsignal';
+import { batch, createRefSignal, watchSignals } from 'react-refsignal';
 
 // Multi-signal — fires when anything in deps updates
 const a = createRefSignal(0);
@@ -646,6 +646,10 @@ const sub = watchSignals([a, b], () => {
 });
 a.update(1); // logs — a fired
 b.update(1); // logs — b fired
+batch(() => {
+  a.update(2);
+  b.update(2);
+}); // logs once
 sub.dispose();
 
 // Dynamic identity — the "inner" signal is resolved through an outer one
@@ -674,6 +678,13 @@ const sub2 = watchSignals(
 - `options.trackSignals: () => RefSignal<any>[]` — dynamic set. Re-resolved on every coalesced static fire (never on dynamic fires). Signals entering the set are subscribed, signals leaving are unsubscribed. Ref-equal and content-equal shortcuts make repeated identical returns free.
 
 **`onFire`** takes no arguments — read whatever signals you need via `.current` inside. This is different from `watch()`'s value-delivering listener; it's what allows `watchSignals` to bind to many signals of different types.
+
+**Runs once per change.** `onFire` waits until the change has fully propagated, then runs once, even if several deps changed: in a `batch()`, or because one update reached them through derived signals. It never sees a half-updated set of derived values. `useRefSignalEffect` and `useRefSignalRender` work the same way.
+
+- It is still synchronous: `onFire` has run when the outermost `.update()` or `batch()` returns.
+- Two separate `.update()` calls outside a batch are two changes, so two runs.
+- `watch()` listeners and derived signals are not deferred. They run on every fire, before effects.
+- If a listener or effect updates the same signal several times in a row, `onFire` only sees the last value. Use `watch()` to receive every one of them, e.g. for event-like signals.
 
 **`options`** — full [`WatchOptions`](#watchoptions): `filter`, `throttle`, `debounce`, `maxWait`, `frame`, and `trackSignals`.
 
@@ -708,6 +719,7 @@ batch(() => {
   positionY.update(20);
 });
 // listeners for positionX and positionY each called once, after the batch
+// an effect or render that depends on both runs once
 ```
 
 **Explicit deps** — required when mutating `.current` directly or calling `.notify()` manually:
