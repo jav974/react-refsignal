@@ -213,7 +213,8 @@ export default function Agents() {
       </div>
 
       <div style={hintStyle}>
-        {count} agents, 4 teams, permadeath — bigger eats smaller.{' '}
+        {count} agents, 4 teams, permadeath — bigger eats smaller. Teammates
+        never hunt each other, but accidents happen. Last team standing wins.{' '}
         <b>Click any agent</b> to control it (steers toward cursor). Each agent
         owns 4 signals = {count * 4} reactive cells. <b>Pack hunting:</b> agents
         broadcast their target via <CodeChip>callTarget</CodeChip>; teammates
