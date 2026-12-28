@@ -5,7 +5,6 @@
 // re-renders. That decoupling — not throttling these badges — is what keeps it
 // smooth.
 
-import { useMemo } from 'react';
 import { useRefSignalRender, type ReadonlyRefSignal } from 'react-refsignal';
 import { Stat } from '../../../common/components/Stat';
 import type { Agent } from '../types';
@@ -17,33 +16,40 @@ export function TickStat({ tick }: { tick: ReadonlyRefSignal<number> }) {
   return <Stat label="tick" value={tick.current} />;
 }
 
-export function AliveCount({ agents }: { agents: Agent[] }) {
-  const sigs = useMemo(() => agents.map((a) => a.alive), [agents]);
-  useRefSignalRender(sigs, { frame: true });
+export function AliveCount({ agents }: { agents: ReadonlyRefSignal<Agent[]> }) {
+  useRefSignalRender([agents], {
+    frame: true,
+    trackSignals: () => agents.current.map((a) => a.alive),
+  });
   let n = 0;
-  for (const a of agents) if (a.alive.current) n++;
-  return <Stat label="alive" value={`${n}/${agents.length}`} />;
+  for (const a of agents.current) if (a.alive.current) n++;
+  return <Stat label="alive" value={`${n}/${agents.current.length}`} />;
 }
 
-export function BiggestBadge({ agents }: { agents: Agent[] }) {
-  const sigs = useMemo(
-    () => agents.flatMap((a) => [a.size, a.alive]),
-    [agents],
-  );
-  useRefSignalRender(sigs, { frame: true });
+export function BiggestBadge({
+  agents,
+}: {
+  agents: ReadonlyRefSignal<Agent[]>;
+}) {
+  useRefSignalRender([agents], {
+    frame: true,
+    trackSignals: () => agents.current.flatMap((a) => [a.size, a.alive]),
+  });
   let max = 0;
-  for (const a of agents) {
+  for (const a of agents.current) {
     if (a.alive.current && a.size.current > max) max = a.size.current;
   }
   return <Stat label="biggest" value={max.toFixed(1)} highlight />;
 }
 
-export function CallsCount({ agents }: { agents: Agent[] }) {
+export function CallsCount({ agents }: { agents: ReadonlyRefSignal<Agent[]> }) {
   // callTarget slice only — never re-renders on plain position updates.
-  const sigs = useMemo(() => agents.map((a) => a.callTarget), [agents]);
-  useRefSignalRender(sigs, { frame: true });
+  useRefSignalRender([agents], {
+    frame: true,
+    trackSignals: () => agents.current.map((a) => a.callTarget),
+  });
   let n = 0;
-  for (const a of agents)
+  for (const a of agents.current)
     if (a.alive.current && a.callTarget.current !== null) n++;
   return <Stat label="calls" value={n} />;
 }

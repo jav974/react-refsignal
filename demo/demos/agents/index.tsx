@@ -9,6 +9,7 @@ import {
   usePulseRefSignal,
   useRefSignal,
   useRefSignalEffect,
+  useRefSignalMemo,
 } from 'react-refsignal';
 import { CodeChip } from '../../common/components/CodeChip';
 import { FpsBadge } from '../../common/components/FpsBadge';
@@ -80,6 +81,9 @@ export default function Agents() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed deliberately invalidates the memo on reset
     [count, world, seed],
   );
+  // The list as a signal: panels depend on it alone and follow the agents it
+  // holds through `trackSignals`, whatever their number.
+  const roster = useRefSignalMemo(() => agents, [agents]);
   const pellets = useMemo(
     () => Array.from({ length: pelletCount }, (_, i) => makePellet(i, world)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,9 +205,9 @@ export default function Agents() {
             <Stat label="control" value={agents[controlledId].name} highlight />
           )}
           <TickStat tick={tickN} />
-          <AliveCount agents={agents} />
-          <BiggestBadge agents={agents} />
-          <CallsCount agents={agents} />
+          <AliveCount agents={roster} />
+          <BiggestBadge agents={roster} />
+          <CallsCount agents={roster} />
           <FpsBadge src={frame} />
         </span>
       </div>
@@ -248,8 +252,8 @@ export default function Agents() {
           ))}
         </svg>
 
-        <TeamScoreboard agents={agents} />
-        <Leaderboard agents={agents} />
+        <TeamScoreboard agents={roster} />
+        <Leaderboard agents={roster} />
         <Killcam />
 
         {winner && <WinnerBanner winner={winner} onReset={reset} />}

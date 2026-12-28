@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { useRefSignalRender } from 'react-refsignal';
+import { useRefSignalRender, type ReadonlyRefSignal } from 'react-refsignal';
 import { N_TEAMS, TEAM_HUES, TEAM_NAMES } from '../logic/config';
 import {
   panelHeading,
@@ -12,7 +11,11 @@ import {
 } from '../styles/agents.styles';
 import type { Agent } from '../types';
 
-export function TeamScoreboard({ agents }: { agents: Agent[] }) {
+export function TeamScoreboard({
+  agents,
+}: {
+  agents: ReadonlyRefSignal<Agent[]>;
+}) {
   return (
     <div style={panelStyle('left', 12)}>
       <div style={panelHeading}>TEAMS</div>
@@ -23,17 +26,20 @@ export function TeamScoreboard({ agents }: { agents: Agent[] }) {
   );
 }
 
-function TeamRow({ team, agents }: { team: number; agents: Agent[] }) {
-  const teamAgents = useMemo(
-    () => agents.filter((a) => a.team === team),
-    [agents, team],
-  );
-  const sigs = useMemo(
-    () => teamAgents.flatMap((a) => [a.size, a.alive]),
-    [teamAgents],
-  );
+function TeamRow({
+  team,
+  agents,
+}: {
+  team: number;
+  agents: ReadonlyRefSignal<Agent[]>;
+}) {
+  const members = () => agents.current.filter((a) => a.team === team);
   // Re-renders only on its own team's signals — other teams trigger nothing here.
-  useRefSignalRender(sigs, { frame: true });
+  useRefSignalRender([agents], {
+    frame: true,
+    trackSignals: () => members().flatMap((a) => [a.size, a.alive]),
+  });
+  const teamAgents = members();
 
   let alive = 0;
   let mass = 0;
