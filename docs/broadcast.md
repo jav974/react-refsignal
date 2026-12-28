@@ -24,7 +24,7 @@ Sync signal values across browser tabs and windows in real time. The broadcast f
 
 ## How it works
 
-When a signal value changes, the update is serialized and sent over a `BroadcastChannel` (or `localStorage` as a fallback). Other tabs listening on the same channel receive the payload and call `.update()` on their local copy of the signal — which triggers their own subscribers and re-renders as normal.
+When a signal value changes, the update is sent over a `BroadcastChannel`, or over your own [`transport`](#custom-transports) if you pass one. Other tabs listening on the same channel receive the payload and call `.update()` on their local copy of the signal — which triggers their own subscribers and re-renders as normal.
 
 Each tab has a unique `TAB_ID` generated at module load time. Messages from the same tab are ignored, so there is no echo loop.
 
