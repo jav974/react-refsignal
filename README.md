@@ -8,33 +8,13 @@
 [![bundlephobia](https://badgen.net/bundlephobia/minzip/react-refsignal)](https://bundlephobia.com/result?p=react-refsignal)
 [![MIT License](https://img.shields.io/github/license/jav974/react-refsignal.svg)](LICENSE)
 
-Mutable signal-like refs for React where every consumer dictates its own subscription contract — *what* to observe, *when* to react, *whether* to trigger a re-render — independently, per call site.
+**Signals for React where rendering is an intention, not a default.**
 
-The same signal can drive a 60 FPS canvas in one place, a throttled HUD label elsewhere, and a normal React component watching a derived boolean — at the same time, with no coordination between them.
+A signal is a ref you can subscribe to: read and write `.current` anywhere, and each consumer decides what an update does. Run an effect, redraw a canvas, or re-render the component, at the rate it chooses.
 
-Built for UIs where React's render cycle is the bottleneck: **node editors (n8n-class), real-time simulations, drag-heavy canvases**. Scales down cleanly to ordinary state.
+Made for interfaces that change faster than React should render, such as node editors, canvases, drag interactions and simulations. The same stores serve the ordinary parts of the app around them.
 
-> **[Live demo →](https://stackblitz.com/edit/vitejs-vite-jurlgxkf?file=index.html)** — drag the nodes; sixty FPS, zero React re-renders.
-
-## Why
-
-Most React state libraries hand the consumer one main lever — *what* to watch (a Zustand or Redux selector, a Jotai atom), or auto-track it for you (MobX, Valtio, signals). Past that, the default React binding decides the rest: a tracked change becomes a synchronous re-render. You *can* step outside it — a selector equality fn, a vanilla `store.subscribe`, a MobX `reaction` — but each is a separate escape hatch, wired case by case, not the contract you get by default.
-
-refsignal makes that contract the default. The signal is just a value with a channel. **Each consumer, at its call site, decides three things independently:**
-
-- **What** to observe — the whole signal, a projection, a derived value
-- **When** to react — synchronous, throttled, debounced, frame-synced, or a custom `filter`
-- **Whether** to render — pure side-effect, or opt into a React re-render
-
-Take a draggable node in a canvas editor. Its position updates sixty times a second. One consumer redraws the connecting curve every frame (frame-synced, no render). Another updates a HUD label, throttled to 100 ms (no render). A third logs to analytics every second. A fourth is a React component watching a derived `isOnscreen` boolean — re-renders only when that flips. **Same signal, four contracts, no coordination.**
-
-Producers can be time-driven too: a pulse signal ticks on a schedule (`'1000ms'`, `'60fps'`, `'frame'`) and slots into the same model — one shared timer per cadence, lazily started, with each consumer rate-limiting on top.
-
-That model is what keeps a dense node editor responsive: high-frequency consumers don't pay for the render policy of low-frequency ones, and reconciliation isn't on the path unless a consumer explicitly opts in. And that behavior is the default — the first thing you write, not an opt-out you wire up per component. Outside high-frequency scenarios the same model scales down: components opt into re-renders explicitly via `useRefSignalRender([signal])`, and nothing renders elsewhere.
-
-It also brings back a pattern React steers you away from: **state that lives in a Provider.** Because Context re-renders every consumer on every change, the ecosystem long ago moved dynamic state out into external stores. refsignal puts it back — `createRefSignalContext` keeps a *stable store handle* in Context (the value never changes, so there's no Context re-render), and each consumer subscribes to only the signals it names. Per-route, per-subtree, multi-instance state — isolated the way Context was meant to be, minus the render tax that got the pattern shelved.
-
-`useRef` gets you out of the render cycle, but a ref is silent — nothing can subscribe. Build the subscription channel yourself and you're writing this library from scratch. refsignal is that primitive: **a `useRef` that reacts** — a mutable `.current` outside the render cycle, plus a subscription you consume like `useEffect`. Two idioms you already use, fused into one, on stable public React APIs (`useSyncExternalStore` for renders, direct listeners for effects). No compiler, no proxy, no patched internals.
+**[Live demo](https://stackblitz.com/edit/vitejs-vite-jurlgxkf?file=index.html)**: a draggable node graph with no React re-renders.
 
 ## Installation
 
@@ -42,220 +22,146 @@ It also brings back a pattern React steers you away from: **state that lives in 
 npm install react-refsignal
 ```
 
-Requires React ≥ 18.0.0.
+Requires React 18 or later.
 
-## Quick Start
+## Quick start
 
-The model shines when you want updates _without_ re-renders — like driving a canvas from a game loop. A pulse signal ticks every frame; the canvas redraws on each tick; React's render cycle is never involved.
+Create a store and its Provider:
+
+```tsx
+import { createRefSignal, createRefSignalContext } from 'react-refsignal';
+
+const { EditorProvider, useEditorContext } = createRefSignalContext(
+  'Editor',
+  () => ({
+    zoom: createRefSignal(1),
+    pointer: createRefSignal({ x: 0, y: 0 }),
+  }),
+);
+```
+
+Components name the signals they render on. With `unwrap`, they get plain values and setters:
+
+```tsx
+function ZoomButton() {
+  const { zoom, setZoom } = useEditorContext({
+    renderOn: ['zoom'],
+    unwrap: true,
+  });
+
+  return <button onClick={() => setZoom(zoom * 2)}>{zoom * 100}%</button>;
+}
+```
+
+`ZoomButton` renders when `zoom` changes, and never when `pointer` does. The Provider itself does not re-render its consumers: the store it holds keeps the same identity.
+
+For high-frequency updates, take the signals themselves and work imperatively:
 
 ```tsx
 import { useRef } from 'react';
-import { usePulseRefSignal, useRefSignalEffect } from 'react-refsignal';
+import { useRefSignalEffect } from 'react-refsignal';
 
-function GameCanvas() {
-  const loop = usePulseRefSignal('frame');
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+function Cursor() {
+  const { pointer } = useEditorContext();
+  const ref = useRef<HTMLDivElement>(null);
 
-  useRefSignalEffect(() => {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, 800, 600);
-    ctx.fillRect(loop.tick, 0, 20, 20);
-  }, [loop]);
-
-  return <canvas ref={canvasRef} width={800} height={600} />;
-}
-```
-
-The same model scales down to ordinary state — opt into a re-render exactly where you want one:
-
-```tsx
-import { useRefSignal, useRefSignalRender } from 'react-refsignal';
-
-function Counter() {
-  const count = useRefSignal(0);
-
-  // This component re-renders when count updates
-  useRefSignalRender([count]);
-
-  return (
-    <button onClick={() => count.update(count.current + 1)}>
-      {count.current}
-    </button>
+  useRefSignalEffect(
+    () => {
+      const { x, y } = pointer.current;
+      ref.current!.style.transform = `translate(${x}px, ${y}px)`;
+    },
+    [pointer],
+    { frame: true },
   );
+
+  return <div ref={ref} className="cursor" />;
 }
 ```
 
-Without `useRefSignalRender`, `count.update()` updates the value and notifies subscribers — but the component never re-renders. That is the point: renders are opt-in.
+`Cursor` follows every pointer move, at most once per frame, and renders once. Without `renderOn`, reading the store never causes a render.
 
-The producer can also be a clock — pulse signals tick on a schedule and slot into the same graph:
+Both components use the same store. Moving from one style to the other changes the consumer, not the state.
 
-```tsx
-import { createPulseRefSignal, useRefSignalRender } from 'react-refsignal';
+## The model
 
-// Module scope: one timer for the whole app, lazily started by the first reader.
-const now = createPulseRefSignal('60000ms'); // every minute
+Every consumer makes three choices, at its own call site:
 
-function RelativeTime({ at }: { at: number }) {
-  useRefSignalRender([now]);
-  return <time>{formatAgo(at, now.current)}</time>;
-}
-```
-
-Mount fifty `<RelativeTime />` cells; you get fifty subscribers on one `setInterval`. Unmount them all and the timer stops. The timer never installs at all if no consumer subscribes.
-
-## Per-consumer subscription
-
-Every consumer of a signal picks its own **what / when / whether** at the call site. The signal doesn't know — and doesn't care — what its consumers do.
-
-Same `position` signal, four contracts, no coordination between them:
-
-```tsx
-const position = useRefSignal({ x: 0, y: 0 });
-
-// 1. Redraw a curve every frame — no React render
-useRefSignalEffect(() => {
-  drawCurve(canvasRef.current, position.current);
-}, [position], { frame: true });
-
-// 2. Update a HUD label, throttled to 100 ms — no React render
-useRefSignalEffect(() => {
-  hudRef.current!.textContent = `${position.current.x}, ${position.current.y}`;
-}, [position], { throttle: 100 });
-
-// 3. Log to analytics, debounced to fire on idle — no React render
-useRefSignalEffect(() => {
-  analytics.track('position', position.current);
-}, [position], { debounce: 1000 });
-
-// 4. A derived boolean — re-render only when it flips
-const isOnscreen = useRefSignalMemo(
-  () => position.current.x >= 0 && position.current.x < viewportWidth,
-  [position],
-);
-useRefSignalRender([isOnscreen]);
-```
-
-Adding or removing any one of these doesn't affect the others. Reconciliation is on the path only for consumer #4 — and only when the boolean actually flips.
-
-Every hook that subscribes (`useRefSignalEffect`, `useRefSignalRender`, `useRefSignalMemo`, and the framework-agnostic `watch()`) accepts the same options: `throttle`, `debounce`, `frame`, `filter`, `maxWait`. The producer never participates in the timing decision.
-
-## Docs
-
-Organized by intent, not by API surface.
-
-**Start here**
-- **[Decision Tree](docs/decision-tree.md)** — pick the right API for any scenario (signal creation, derived values, persistence, broadcast, context, batching). Doubles as a generation reference for AI tools.
-
-**Foundations**
-- [Concepts](docs/concepts.md) — `RefSignal` vs `ReadonlyRefSignal` vs `ComputedSignal`, `notify()` vs `notifyUpdate()`, effect vs render, signal lifetime.
-- [API Reference](docs/api.md) — every hook and function with examples.
-
-**Building with it**
-- [Pulse](docs/pulse.md) — time-driven signals: clocks, frame loops, "X ago" timestamps, adaptive cadences via `updatePulse`.
-- [Patterns](docs/patterns.md) — draggable graphs, signal stores, collections, batching, high-frequency consumers, filtered renders, the sibling-leaf pattern, cross-tab notification badges.
-- [Imperative renderers](docs/imperative-renderers.md) — Canvas / Pixi / WebGL / audio driven by signals, bypassing React reconciliation.
-- [Persist](docs/persist.md) — persist signals across page loads (`localStorage`, `sessionStorage`, IndexedDB, custom adapters).
-- [Cross-tab Broadcast](docs/broadcast.md) — sync signals across tabs.
-- [Devtools](docs/devtools.md) — in-page overlay: signals table, update timeline, cascade graph, broadcast/persist/pulse panels.
-
-## Built for AI-assisted coding
-
-The `docs/` folder ships inside the npm package — installed at `node_modules/react-refsignal/docs/`. Cursor, Claude Code, and other LLM-backed editors read it directly, no GitHub fetch required.
-
-The [Decision Tree](docs/decision-tree.md) is intentionally written as a generation reference: when an AI assistant asks "which API fits here?", it has a deterministic answer instead of guessing between `useRefSignal`, `useRefSignalEffect`, `useRefSignalRender`, `useRefSignalMemo`, and a store. Fewer wrong-shape suggestions, fewer stray re-renders.
-
-## Concepts
-
-| Concept | Summary |
+| Choice | How |
 |---|---|
-| `RefSignal<T>` | A mutable ref with `.update()`, `.reset()`, `.subscribe()`, a `lastUpdated` counter, and an optional `interceptor` |
-| `useRefSignal` vs `createRefSignal` | Inside a component vs anywhere else — both produce the same signal |
-| `useRefSignalEffect` vs `useRefSignalRender` | Imperative side effects vs triggering React re-renders |
-| `notify()` vs `notifyUpdate()` | Fire subscribers without or with bumping `lastUpdated` |
-| `createComputedRefSignal` / `useRefSignalMemo` | Derived signals — recompute whenever deps change; module-scope or component-scoped |
-| `watch(signal, listener, options?)` | Subscribe outside React and get a cleanup function back — mirrors `useEffect` return pattern; accepts the same `filter` and timing options as the hooks |
-| `EffectOptions` | Gate and rate-limit re-renders and effects via `filter`, `throttle`, `debounce`, `maxWait`, or `frame` |
-| `createPulseRefSignal` / `usePulseRefSignal` | A signal that ticks on a schedule — `'1000ms'`, `'60fps'`, `'frame'`. Lazy: the timer runs only while subscribed. Carries `dt`, `tick`, `elapsed` metadata |
-| `updatePulse(rate)` | Change a pulse signal's cadence reactively — drive it from another signal for adaptive heartbeats, backoff, perf-budgeted frames |
-| `pause()` / `resume()` / `stop()` | Master control for a running pulse without touching its subscribers — `pause` freezes (resume continues the metrics), `stop` ends the cycle (resets `dt`/`tick`/`elapsed`); both latch so a new subscriber won't restart it |
-| `createRefSignalStore` / `useRefSignalStore` | Provider-free global store — create at module scope, use in any component with `renderOn` opt-in |
-| `createRefSignalContext` | Per-subtree store with auto-generated Provider and hook — for isolated state per route or section |
-| Signal lifetime | Listeners are in a `WeakMap` — GC'd when the signal has no references |
-| Cross-tab broadcast | Sync signals across tabs via `react-refsignal/broadcast` — zero cost if unused |
-| Persist | Persist signal values across page loads via `react-refsignal/persist` — `localStorage`, `sessionStorage`, IndexedDB, or custom adapter |
+| **What** to observe | A signal, several signals, or a derived one |
+| **When** to react | Immediately, or with `throttle`, `debounce`, `delayed`, `frame` or `filter` |
+| **Whether** to render | `useRefSignalEffect` runs code, `useRefSignalRender` renders the component |
 
-See [Concepts](docs/concepts.md) for the full explanation of each.
+One `position` signal can therefore drive very different consumers:
 
-## Global stores
+```tsx
+import {
+  useRefSignalEffect,
+  useRefSignalMemo,
+  useRefSignalRender,
+  type RefSignal,
+} from 'react-refsignal';
 
-`createRefSignalStore` creates a module-scope singleton store — no Provider required. `useRefSignalStore` connects any store to a component with the same `renderOn`, timing, and `unwrap` options as the context hook.
-
-```ts
-import { createRefSignalStore, useRefSignalStore, createRefSignal } from 'react-refsignal';
-
-const gameStore = createRefSignalStore(() => ({
-  score: createRefSignal(0),
-  level: createRefSignal(1),
-}), 'game'); // optional name — groups members in devtools as game.score, game.level
-
-// Outside React — direct access
-gameStore.score.update(42);
-
-// In a component — opt into re-renders explicitly
-function ScoreDisplay() {
-  const store = useRefSignalStore(gameStore, { renderOn: ['score'] });
-  return <div>{store.score.current}</div>;
-}
-
-// Unwrapped — plain value + auto-generated setter
-function ScoreEditor() {
-  const { score, setScore } = useRefSignalStore(gameStore, {
-    renderOn: ['score'],
-    unwrap: true,
+function NodeStatus({ position }: { position: RefSignal<{ x: number }> }) {
+  // Redraw on each frame where the position changed
+  useRefSignalEffect(() => drawLinks(position.current), [position], {
+    frame: true,
   });
-  return <button onClick={() => setScore(score + 1)}>{score}</button>;
+
+  // Save once the node has stopped moving
+  useRefSignalEffect(() => savePosition(position.current), [position], {
+    debounce: 500,
+  });
+
+  // Render only when the node enters or leaves the screen
+  const visible = useRefSignalMemo(() => position.current.x >= 0, [position]);
+  useRefSignalRender([visible]);
+
+  return <span>{visible.current ? 'Visible' : 'Off screen'}</span>;
 }
 ```
 
-Composes with `persist` and `broadcast` — wrap the factory before passing it in:
+The code that moves the node knows nothing about any of them.
 
-```ts
-import { persist } from 'react-refsignal/persist';
+Dependencies are explicit, as in `useEffect`. There is no proxy, compiler or patching of React: the library uses public APIs only.
 
-const gameStore = createRefSignalStore(
-  persist(() => ({ score: createRefSignal(0) }), { key: 'game' }),
-);
-```
+## API at a glance
 
-Use `createRefSignalContext` instead when you need per-subtree isolation — a separate store instance per Provider mount (different routes, multiple widget instances).
+| | In a component | Anywhere |
+|---|---|---|
+| Signal | `useRefSignal` | `createRefSignal` |
+| Derived signal | `useRefSignalMemo` | `createComputedRefSignal` |
+| React to changes | `useRefSignalEffect` | `watch` |
+| Render on changes | `useRefSignalRender` | |
+| Clock or frame loop | `usePulseRefSignal` | `createPulseRefSignal` |
+| Store in a Provider | the generated hook | `createRefSignalContext` |
+| Global store | `useRefSignalStore` | `createRefSignalStore` |
+| Group updates | | `batch` |
 
-## How it compares
+Optional entry points:
 
-Almost every production state library has a low-level `subscribe()` primitive — it's what their React bindings are built on top of. So "can you update without re-rendering?" is the wrong question: for most of them the answer is *yes, if you drop beneath the blessed API*. The honest questions are **what the default path costs you**, and whether per-consumer timing control exists at all.
+| Import | Adds |
+|---|---|
+| `react-refsignal/persist` | Saves signals and stores to `localStorage`, `sessionStorage`, IndexedDB or a custom adapter |
+| `react-refsignal/broadcast` | Syncs signals and stores across tabs |
+| `react-refsignal/devtools` | An in-page overlay with signals, update timeline and cascade graph |
 
-| Library | Out-of-render updates | Per-consumer timing | Default React binding |
-|---|---|---|---|
-| **react-refsignal** | **The default** — `useRefSignalEffect` | **Built in** — `throttle` / `debounce` / `frame` / `filter`, per call site | Effect, no render |
-| @preact/signals-react | Default — patches React internals | No | Re-render on signal read |
-| Jotai | Escape hatch — `store.sub(atom, …)` | Build it yourself | `useAtom` re-renders |
-| Zustand | Escape hatch — `subscribe` + `subscribeWithSelector` | Build it yourself | `useStore(selector)` re-renders |
-| MobX | Escape hatch — `autorun` / `reaction` | Build it yourself | `observer()` re-renders |
-| Valtio | Escape hatch — `subscribe()` | Build it yourself | `useSnapshot()` re-renders |
-| Redux | Escape hatch — `store.subscribe()` | Build it yourself | `useSelector` re-renders |
+## When to use it
 
-The differentiator isn't capability — it's the **default**. In Jotai, Zustand, MobX, Valtio, and Redux, subscribing without a re-render means leaving the API every tutorial teaches, opting out per component, writing several times more wiring per node, and (for Zustand) remembering `subscribeWithSelector` or getting bitten by a footgun where every listener fires on every mutation. In refsignal, `useRefSignalEffect` *is* the first thing you reach for, and per-consumer rate control (`throttle`, `debounce`, `frame`, `filter`) ships in the same options bag. Take the escape hatch and the others land in refsignal's FPS band too — **same engine, different default.**
+refsignal pays off when state changes often, or when several consumers need the same state at different rates. For a boolean used by a single component, `useState` is the right tool.
 
-Past that performance floor, refsignal ships primitives the others' imperative APIs have no clean parallel for: computed signals with auto-tracked dependencies, rAF/timer pulse signals for animation work, broadcast + persist adapters with election semantics, zero-setup devtools, and cascade interceptors (`CANCEL`) for iterative solvers.
+## Documentation
 
-**The closest alternative is @preact/signals-react.** Both libraries let you update values outside React's render cycle and subscribe to those updates. The difference is how:
+- [Decision tree](docs/decision-tree.md): which API fits which situation. Start here.
+- [Concepts](docs/concepts.md): signals, the three ways to write, effects and renders, lifetime.
+- [API reference](docs/api.md): every hook and function, with examples.
+- [Patterns](docs/patterns.md): stores, collections, draggable graphs, batching, data-fetching hooks.
+- [Imperative renderers](docs/imperative-renderers.md): Canvas, Pixi, WebGL and audio.
+- [Pulse](docs/pulse.md), [Persist](docs/persist.md), [Broadcast](docs/broadcast.md), [Devtools](docs/devtools.md).
+- [Why refsignal](docs/why.md): how the library came to be, and its design choices.
 
-@preact/signals-react patches React internals to make signal-driven DOM updates bypass the diffing algorithm entirely — components can update without React knowing. This is powerful but relies on undocumented React APIs that can break across React versions.
-
-react-refsignal uses only stable, public React APIs: `useSyncExternalStore` for render-triggered subscriptions and direct listener callbacks for side effects. Opting into a re-render is explicit — you call `useRefSignalRender` or `useRefSignalEffect`, React handles the rest normally. There is no patching, no magic, no special compiler. The tradeoff is that automatic DOM diffing bypass is not possible — but in most real-world high-frequency scenarios (canvas, WebGL, audio), you are already doing imperative work outside the DOM anyway, which is exactly what `useRefSignalEffect` is designed for.
-
-If you want fully automatic signal-to-DOM binding with zero boilerplate, @preact/signals-react is worth considering. If you want an explicit, composable model that stays within React's contract, react-refsignal is the right fit.
+The docs ship in the npm package, with an [`AGENTS.md`](AGENTS.md) guide for AI coding tools.
 
 ## License
 
-MIT
+[MIT](LICENSE)
