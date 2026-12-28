@@ -40,7 +40,7 @@ export function createJob(run: () => void, phase: Phase): Job {
 export function schedule(job: Job): void {
   if (depth === 0) {
     // Fired by a signal this scheduler doesn't drive: a custom implementation, or
-    // one from another copy of the core (each CJS entry point bundles its own).
+    // one from another copy of the core (ESM and CJS loaded in the same app).
     job.run();
   } else if (!job.queued) {
     job.queued = true;

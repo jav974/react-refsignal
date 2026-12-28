@@ -27,6 +27,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "check:dist": "node scripts/check-dist.mjs",
     "test": "jest",
     "coverage": "jest --coverage",
     "typecheck": "tsc --noEmit",
@@ -35,7 +36,7 @@
     "lint": "eslint 'src/**/*.{ts,tsx}' 'demo/**/*.{ts,tsx}'",
     "lint:fix": "eslint 'src/**/*.{ts,tsx}' 'demo/**/*.{ts,tsx}' --fix",
     "prettier:fix": "prettier --write 'src/**/*.{ts,tsx}'",
-    "prepublishOnly": "npm run typecheck && npm run build",
+    "prepublishOnly": "npm run typecheck && npm run build && npm run check:dist",
     "size": "size-limit"
   },
   "repository": {
