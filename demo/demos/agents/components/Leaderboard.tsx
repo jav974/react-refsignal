@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { useRefSignalRender } from 'react-refsignal';
+import { useRefSignalRender, type ReadonlyRefSignal } from 'react-refsignal';
 import { Dot } from './Dot';
 import {
   leaderMass,
@@ -11,14 +10,17 @@ import {
 } from '../styles/agents.styles';
 import type { Agent } from '../types';
 
-export function Leaderboard({ agents }: { agents: Agent[] }) {
-  const sigs = useMemo(
-    () => agents.flatMap((a) => [a.size, a.alive]),
-    [agents],
-  );
-  useRefSignalRender(sigs, { frame: true });
+export function Leaderboard({
+  agents,
+}: {
+  agents: ReadonlyRefSignal<Agent[]>;
+}) {
+  useRefSignalRender([agents], {
+    frame: true,
+    trackSignals: () => agents.current.flatMap((a) => [a.size, a.alive]),
+  });
   // Re-sort top-5 in the body. Cheap at N.
-  const top = [...agents]
+  const top = [...agents.current]
     .filter((a) => a.alive.current)
     .sort((a, b) => b.size.current - a.size.current)
     .slice(0, 5);

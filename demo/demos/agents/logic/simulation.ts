@@ -184,6 +184,8 @@ function resetGrids(total: number): void {
   }
 }
 
+// No team check: teammates never hunt each other, but an accidental collision
+// still counts.
 function tryEat(a: Agent, b: Agent) {
   const ap = a.position.current;
   const bp = b.position.current;
@@ -255,18 +257,22 @@ export function tick(
   const hearingRad = Math.ceil(HEARING / GRID_CELL);
   const hearingD2 = HEARING * HEARING;
 
-  let aliveCount = 0;
-  let last: Agent | null = null;
+  // The round ends when a single team is left; its biggest agent wins.
+  const teamsAlive = new Set<number>();
+  let biggest: Agent | null = null;
+  let biggestSize = 0;
 
   batch(() => {
     // ─── 1. AI + physics ──────────────────────────────────────────────
     for (const a of agents) {
       if (!a.alive.current) continue;
-      aliveCount++;
-      last = a;
-
       const ap = a.position.current;
       const aSize = a.size.current;
+      teamsAlive.add(a.team);
+      if (aSize > biggestSize) {
+        biggest = a;
+        biggestSize = aSize;
+      }
       const speed = BASE_SPEED / Math.sqrt(Math.max(1, aSize / 5));
 
       // Player control: steer toward cursor, bypass AI (no auto threat avoidance).
@@ -326,7 +332,8 @@ export function tick(
             const bucket = aGrid[cy * cw + cx];
             for (let bi = 0; bi < bucket.length; bi++) {
               const b = bucket[bi];
-              if (b === a) continue;
+              // Teammates are neither hunted nor fled (also skips `a` itself).
+              if (b.team === a.team) continue;
               const d2 = distSq(b.position.current, ap);
               if (d2 > visionD2) continue;
               const bSize = b.size.current;
@@ -482,7 +489,7 @@ export function tick(
   });
 
   return {
-    gameOver: aliveCount <= 1,
-    survivor: aliveCount === 1 ? last : null,
+    gameOver: teamsAlive.size <= 1,
+    survivor: teamsAlive.size === 1 ? biggest : null,
   };
 }

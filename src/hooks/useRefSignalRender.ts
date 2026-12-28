@@ -92,15 +92,24 @@ export function useRefSignalRender(
   // Snapshot: sum of lastUpdated across static deps + currently-tracked dynamic
   // signals. Unchanged on `.notify()` since it does not bump lastUpdated —
   // avoids spurious re-renders for both static and dynamic sources.
-  const getSnapshot = useCallback(() => {
+  //
+  // With dynamic signals the sum alone can collide: a signal leaving the set
+  // takes its lastUpdated away while the static dep that swapped it goes up. The
+  // max can't, since lastUpdated comes from one increasing counter. The sum
+  // stays for signals that number their updates differently.
+  const getSnapshot = useCallback((): number | string => {
     let sum = 0;
-    for (const dep of deps) sum += dep.lastUpdated;
-    const tracked = subRef.current?.trackedSignals();
-    if (tracked) {
-      for (const t of tracked) sum += t.lastUpdated;
-    }
-    return sum;
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps -- deps array is the dependency: new array identity recomputes snapshot
+    let max = 0;
+    const add = ({ lastUpdated }: { readonly lastUpdated: number }) => {
+      sum += lastUpdated;
+      if (lastUpdated > max) max = lastUpdated;
+    };
+    deps.forEach(add);
+    if (!watchOptions.trackSignals) return sum;
+    subRef.current?.trackedSignals().forEach(add);
+    return `${String(sum)}:${String(max)}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps forwarded from caller
+  }, [...deps, watchOptions]);
 
   // Use React 18's useSyncExternalStore for concurrent-safe subscriptions.
   // getSnapshot doubles as the server snapshot: same value on server and
